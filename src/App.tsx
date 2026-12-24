@@ -75,6 +75,7 @@ function ProgressRing({
   const frame = useRef<number | null>(null);
   const startedAt = useRef(0);
   const completed = useRef(false);
+  const holdClipId = `hold-${Math.random().toString(36).slice(2)}`;
 
   function stopHold(openOnShort: boolean) {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -116,7 +117,20 @@ function ProgressRing({
   return (
     <div className="progress-ring" style={{ width: size, height: size, '--hold': `${holdProgress * 100}%` } as React.CSSProperties}>
       <svg viewBox="0 0 112 112" aria-hidden="true">
+        <defs>
+          <clipPath id={holdClipId}>
+            <circle cx="56" cy="56" r="46" />
+          </clipPath>
+        </defs>
         <circle className="ring-track" cx="56" cy="56" r={radius} />
+        <rect
+          className="hold-fill"
+          x="10"
+          y={112 - holdProgress * 112}
+          width="92"
+          height={holdProgress * 112}
+          clipPath={`url(#${holdClipId})`}
+        />
         <circle
           className="ring-value"
           cx="56"
@@ -125,14 +139,12 @@ function ProgressRing({
           style={{ stroke: color, strokeDasharray: circumference, strokeDashoffset: circumference * (1 - progress) }}
         />
       </svg>
-      <div className="hold-fill" aria-hidden="true" />
       <button
         className="ring-label"
         type="button"
         onPointerDown={startHold}
         onPointerUp={() => stopHold(true)}
         onPointerCancel={() => stopHold(false)}
-        onClick={(event) => { if (event.detail === 0) onOpen?.(); }}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.preventDefault(); }}
         onKeyUp={(event) => {
           if (event.key === 'Enter' || event.key === ' ') onOpen?.();

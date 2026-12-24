@@ -31,6 +31,15 @@ describe('weekly data', () => {
     expect(entriesForWeek(entries, week).map((entry) => entry.id)).toEqual(['1', '2']);
   });
 
+  it('counts at most one completion per day', async () => {
+    const entries: Entry[] = [
+      { id: '1', activityId: 'a', occurredAt: '2026-12-21T08:00:00', createdAt: '2026-12-21T08:00:00' },
+      { id: '2', activityId: 'a', occurredAt: '2026-12-21T18:00:00', createdAt: '2026-12-21T18:00:00' }
+    ];
+    const { activityWeekCount } = await import('./domain');
+    expect(activityWeekCount('a', entries, week)).toBe(1);
+  });
+
   it('uses the latest applicable goal change', () => {
     const activity: Activity = { id: 'a', name: 'Laufen', weeklyTarget: 2, createdAt: '2026-12-21T12:00:00' };
     const changes: GoalChange[] = [
