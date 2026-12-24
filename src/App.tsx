@@ -47,6 +47,7 @@ import {
 type Tab = 'start' | 'activities' | 'history' | 'report' | 'data';
 
 const ACTIVITY_COLORS = ['#EF6A67', '#F2B84B', '#34B5A8', '#579BE8', '#8A72D7', '#66A95C', '#DB6A9A'];
+const EMOJI_PICKER = Array.from({ length: 256 }, (_, index) => String.fromCodePoint(0x1f300 + index));
 
 function activityIcon(name: string) {
   const normalized = name.toLowerCase();
@@ -58,12 +59,12 @@ function activityIcon(name: string) {
   return Sparkles;
 }
 
-function ProgressRing({ count, target, color, size = 112 }: { count: number; target: number; color: string; size?: number }) {
+function ProgressRing({ count, target, color, size = 112, onIncrement }: { count: number; target: number; color: string; size?: number; onIncrement?: () => void }) {
   const radius = 46;
   const circumference = 2 * Math.PI * radius;
   const progress = target > 0 ? Math.min(count / target, 1) : 0;
   return (
-    <div className="progress-ring" style={{ width: size, height: size }} role="img" aria-label={`${count} von ${target}`}>
+    <div className="progress-ring" style={{ width: size, height: size }}>
       <svg viewBox="0 0 112 112" aria-hidden="true">
         <circle className="ring-track" cx="56" cy="56" r={radius} />
         <circle
@@ -74,11 +75,11 @@ function ProgressRing({ count, target, color, size = 112 }: { count: number; tar
           style={{ stroke: color, strokeDasharray: circumference, strokeDashoffset: circumference * (1 - progress) }}
         />
       </svg>
-      <div className="ring-label">
+      <button className="ring-label" type="button" onClick={onIncrement} aria-label={`${count} von ${target}. Erledigung hinzufügen`}>
         {count >= target && <Check size={18} strokeWidth={3} />}
         <strong>{count}</strong>
         <span>/ {target}</span>
-      </div>
+      </button>
     </div>
   );
 }
@@ -166,15 +167,24 @@ function ProfileSetup({ onSaved }: { onSaved: (name: string) => Promise<void> })
   const [name, setName] = useState('');
   return (
     <main className="setup">
-      <div className="setup-mark"><Flame size={34} fill="currentColor" /></div>
-      <h1>Deine Woche zählt.</h1>
-      <p>Erstelle deine persönliche WeeklyStreaks-Erfahrung.</p>
-      <form onSubmit={(event) => { event.preventDefault(); if (name.trim()) void onSaved(name.trim()); }}>
-        <label>Profilname (Pflichtfeld)
-          <input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
-        </label>
-        <button className="primary wide" disabled={!name.trim()} type="submit">Loslegen</button>
-      </form>
+      <div className="setup-content">
+        <div className="setup-brand">
+          <div className="setup-mark"><Flame size={40} fill="currentColor" /></div>
+          <div>
+            <p>WeeklyStreaks</p>
+            <span>Wöchentliche Ziele. Sichtbare Fortschritte.</span>
+          </div>
+        </div>
+        <div className="setup-copy">
+          <h1>Kleine Schritte.<br />Starke Serien.</h1>
+          <p>Plane persönliche Aktivitäten, erfasse jede Erledigung und halte deine Wochenziele in Bewegung.</p>
+        </div>
+        <form onSubmit={(event) => { event.preventDefault(); if (name.trim()) void onSaved(name.trim()); }}>
+          <label htmlFor="profile-name">Wie dürfen wir dich nennen?</label>
+          <input id="profile-name" value={name} onChange={(event) => setName(event.target.value)} required autoFocus placeholder="Dein Name" />
+          <button className="primary wide" disabled={!name.trim()} type="submit">Weiter</button>
+        </form>
+      </div>
     </main>
   );
 }
@@ -222,15 +232,13 @@ function Dashboard({ activities, entries, changes, reload }: {
                 <div className="activity-symbol"><Icon size={27} strokeWidth={2.2} /></div>
                 {activity.emoji && <span className="activity-emoji" aria-hidden="true">{activity.emoji}</span>}
               </div>
-              <ProgressRing count={count} target={target} color={color} />
+              <ProgressRing count={count} target={target} color={color} onIncrement={() => void add(activity)} />
               <h3>{activity.name}</h3>
-              <p className="progress-caption">{count >= target ? 'Wochenziel erreicht' : `${Math.max(target - count, 0)} bis zum Ziel`}</p>
               <div className="streak-row">
                 <span><Flame size={17} fill="currentColor" /> {streak.current} Serie</span>
                 <span><Trophy size={16} /> {streak.record} Rekord</span>
               </div>
-              <button className="add-button" onClick={() => void add(activity)}><Plus size={20} /> +1 erledigt</button>
-              <button className="undo-button" disabled={!entries.some((entry) => entry.activityId === activity.id)} onClick={() => void undo(activity)}><Undo2 size={15} /> Rückgängig</button>
+              <button className="undo-button" disabled={!entries.some((entry) => entry.activityId === activity.id)} onClick={() => void undo(activity)} aria-label="Letzte Eingabe rückgängig"><Undo2 size={15} /></button>
             </article>
           );
         })}
@@ -244,6 +252,7 @@ function Activities({ activities, changes, reload }: { activities: Activity[]; c
   const [target, setTarget] = useState(1);
   const [emoji, setEmoji] = useState('');
   const [color, setColor] = useState(ACTIVITY_COLORS[0]);
+  const [pickerOpen, setPickerOpen] = useState(false);
   async function create(event: React.FormEvent) {
     event.preventDefault();
     if (!name.trim()) return;
@@ -278,8 +287,24 @@ function Activities({ activities, changes, reload }: { activities: Activity[]; c
         <div className="form-grid">
           <label>Name<input value={name} onChange={(event) => setName(event.target.value)} required /></label>
           <label>Ziel pro Woche<input type="number" min={1} value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label>
-          <label>Emoji<input value={emoji} onChange={(event) => setEmoji(event.target.value)} placeholder="optional" /></label>
+          <div className="icon-field">
+            <span>Icon</span>
+            <button type="button" className="icon-picker-button" onClick={() => setPickerOpen((open) => !open)} aria-expanded={pickerOpen}>
+              <span>{emoji || '✨'}</span><small>{pickerOpen ? 'Schließen' : 'Auswählen'}</small>
+            </button>
+          </div>
         </div>
+        {pickerOpen && (
+          <div className="emoji-picker" role="dialog" aria-label="Icon auswählen">
+            <div className="emoji-picker-grid">
+              {EMOJI_PICKER.map((option, index) => (
+                <button type="button" key={`${option}-${index}`} onClick={() => { setEmoji(option); setPickerOpen(false); }} aria-label={`Icon ${option}`}>
+                  {option}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <fieldset className="color-picker">
           <legend>Aktivitätsfarbe</legend>
           {ACTIVITY_COLORS.map((option) => (
@@ -433,7 +458,7 @@ function DataSettings({ settings, reload }: { settings: Settings; reload: () => 
   }
   return (
     <>
-      <div className="page-heading"><span className="section-kicker"><Database size={15} /> Sicherung</span><h2>Einstellungen und Daten</h2></div>
+      <div className="page-heading"><span className="section-kicker"><Database size={15} /> Sicherung</span><h2>Daten</h2></div>
       <form className="surface-card settings-card" onSubmit={save}>
         <div className="card-heading"><div className="heading-icon"><Sparkles size={21} /></div><h3>Persönliche Angaben</h3></div>
         <label>Profilname (Pflichtfeld)<input value={profileName} onChange={(event) => setProfileName(event.target.value)} required /></label>
