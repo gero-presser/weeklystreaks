@@ -1,4 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
+import {
+  Activity as ActivityIcon,
+  Archive,
+  Bike,
+  BookOpen,
+  CalendarDays,
+  Check,
+  Database,
+  Download,
+  Flame,
+  Footprints,
+  HeartPulse,
+  History as HistoryIcon,
+  Home,
+  ListChecks,
+  Mail,
+  Moon,
+  Plus,
+  Sparkles,
+  Sun,
+  Trash2,
+  Trophy,
+  Undo2,
+  Upload
+} from 'lucide-react';
 import { db, getSettings, saveSettings } from './db';
 import {
   activityWeekCount,
@@ -21,6 +46,43 @@ import {
 
 type Tab = 'start' | 'activities' | 'history' | 'report' | 'data';
 
+const ACTIVITY_COLORS = ['#EF6A67', '#F2B84B', '#34B5A8', '#579BE8', '#8A72D7', '#66A95C', '#DB6A9A'];
+
+function activityIcon(name: string) {
+  const normalized = name.toLowerCase();
+  if (/lauf|run|rad|bike|cycling/.test(normalized)) return Bike;
+  if (/geh|walk|hund|dog|gassi/.test(normalized)) return Footprints;
+  if (/lern|lesen|buch|study/.test(normalized)) return BookOpen;
+  if (/gesund|blut|herz|health/.test(normalized)) return HeartPulse;
+  if (/aktiv|übung|sport|training/.test(normalized)) return ActivityIcon;
+  return Sparkles;
+}
+
+function ProgressRing({ count, target, color, size = 112 }: { count: number; target: number; color: string; size?: number }) {
+  const radius = 46;
+  const circumference = 2 * Math.PI * radius;
+  const progress = target > 0 ? Math.min(count / target, 1) : 0;
+  return (
+    <div className="progress-ring" style={{ width: size, height: size }} role="img" aria-label={`${count} von ${target}`}>
+      <svg viewBox="0 0 112 112" aria-hidden="true">
+        <circle className="ring-track" cx="56" cy="56" r={radius} />
+        <circle
+          className="ring-value"
+          cx="56"
+          cy="56"
+          r={radius}
+          style={{ stroke: color, strokeDasharray: circumference, strokeDashoffset: circumference * (1 - progress) }}
+        />
+      </svg>
+      <div className="ring-label">
+        {count >= target && <Check size={18} strokeWidth={3} />}
+        <strong>{count}</strong>
+        <span>/ {target}</span>
+      </div>
+    </div>
+  );
+}
+
 const id = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 
 function nextWeek(): string {
@@ -34,6 +96,12 @@ export default function App() {
   const [goalChanges, setGoalChanges] = useState<GoalChange[]>([]);
   const [tab, setTab] = useState<Tab>('start');
   const [loading, setLoading] = useState(true);
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('weeklystreaks-theme') === 'dark');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = darkMode ? 'dark' : 'light';
+    localStorage.setItem('weeklystreaks-theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
 
   async function reload() {
     setLoading(true);
@@ -60,20 +128,35 @@ export default function App() {
 
   return (
     <div className="app">
-      <header><h1>WeeklyStreaks</h1><span>{settings.profileName}</span></header>
-      <main>
+      <header className="app-header">
+        <div>
+          <p className="eyebrow">Diese Woche</p>
+          <h1>Guten Tag, {settings.profileName}</h1>
+        </div>
+        <button className="icon-button" type="button" onClick={() => setDarkMode((value) => !value)} aria-label={darkMode ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}>
+          {darkMode ? <Sun size={20} /> : <Moon size={20} />}
+        </button>
+      </header>
+      <main className="app-main">
         {tab === 'start' && <Dashboard activities={activities} entries={entries} changes={goalChanges} reload={reload} />}
         {tab === 'activities' && <Activities activities={activities} changes={goalChanges} reload={reload} />}
         {tab === 'history' && <History activities={activities} entries={entries} changes={goalChanges} />}
         {tab === 'report' && <Report settings={settings} activities={activities} entries={entries} changes={goalChanges} />}
         {tab === 'data' && <DataSettings settings={settings} reload={reload} />}
       </main>
-      <nav aria-label="Hauptnavigation">
-        <button className={tab === 'start' ? 'active' : ''} onClick={() => setTab('start')}>Woche</button>
-        <button className={tab === 'activities' ? 'active' : ''} onClick={() => setTab('activities')}>Aktivitäten</button>
-        <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>Historie</button>
-        <button className={tab === 'report' ? 'active' : ''} onClick={() => setTab('report')}>Bericht</button>
-        <button className={tab === 'data' ? 'active' : ''} onClick={() => setTab('data')}>Daten</button>
+      <nav className="bottom-nav" aria-label="Hauptnavigation">
+        {([
+          ['start', 'Woche', Home],
+          ['activities', 'Aktivitäten', ListChecks],
+          ['history', 'Historie', HistoryIcon],
+          ['report', 'Bericht', Mail],
+          ['data', 'Daten', Database]
+        ] as const).map(([value, label, Icon]) => (
+          <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)} aria-current={tab === value ? 'page' : undefined}>
+            <Icon size={21} strokeWidth={tab === value ? 2.6 : 2} />
+            <span>{label}</span>
+          </button>
+        ))}
       </nav>
     </div>
   );
@@ -83,13 +166,14 @@ function ProfileSetup({ onSaved }: { onSaved: (name: string) => Promise<void> })
   const [name, setName] = useState('');
   return (
     <main className="setup">
-      <h1>Willkommen bei WeeklyStreaks</h1>
-      <p>Wie möchtest du genannt werden?</p>
+      <div className="setup-mark"><Flame size={34} fill="currentColor" /></div>
+      <h1>Deine Woche zählt.</h1>
+      <p>Erstelle deine persönliche WeeklyStreaks-Erfahrung.</p>
       <form onSubmit={(event) => { event.preventDefault(); if (name.trim()) void onSaved(name.trim()); }}>
         <label>Profilname (Pflichtfeld)
           <input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
         </label>
-        <button className="primary" disabled={!name.trim()} type="submit">Loslegen</button>
+        <button className="primary wide" disabled={!name.trim()} type="submit">Loslegen</button>
       </form>
     </main>
   );
@@ -100,9 +184,12 @@ function Dashboard({ activities, entries, changes, reload }: {
 }) {
   const week = weekKey();
   const active = activities.filter((activity) => !activity.archivedAt);
+  const [celebrating, setCelebrating] = useState<string | null>(null);
   async function add(activity: Activity) {
     await db.entries.add({ id: id(), activityId: activity.id, occurredAt: new Date().toISOString(), createdAt: new Date().toISOString() });
     await reload();
+    setCelebrating(activity.id);
+    window.setTimeout(() => setCelebrating((value) => value === activity.id ? null : value), 900);
   }
   async function undo(activity: Activity) {
     const candidates = entries.filter((entry) => entry.activityId === activity.id).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
@@ -111,20 +198,39 @@ function Dashboard({ activities, entries, changes, reload }: {
   }
   return (
     <>
-      <h2>Diese Woche · {weekLabel(new Date())}</h2>
+      <section className="week-heading">
+        <div>
+          <span className="section-kicker"><CalendarDays size={15} /> {weekLabel(new Date())}</span>
+          <h2>Deine Woche</h2>
+        </div>
+        <div className="week-flame" aria-label="Aktive Serien">
+          <Flame size={24} fill="currentColor" />
+          <strong>{active.reduce((best, activity) => Math.max(best, calculateStreak(activity, entries, changes).current), 0)}</strong>
+        </div>
+      </section>
       {active.length === 0 && <Empty text="Lege unter „Aktivitäten“ deine erste Aktivität an." />}
-      <div className="cards">
+      <div className="activity-grid">
         {active.map((activity) => {
           const count = activityWeekCount(activity.id, entries, week);
           const target = effectiveTarget(activity, changes, week);
           const streak = calculateStreak(activity, entries, changes);
+          const color = activity.color || ACTIVITY_COLORS[active.indexOf(activity) % ACTIVITY_COLORS.length];
+          const Icon = activityIcon(activity.name);
           return (
-            <article className="activity-card" key={activity.id} style={{ borderLeftColor: activity.color || '#2563eb' }}>
-              <div className="activity-title"><span>{activity.emoji || '✓'}</span><h3>{activity.name}</h3></div>
-              <div className="progress"><strong>{count}</strong> von {target} {count >= target ? '· erreicht' : ''}</div>
-              <div className="stats">Aktuelle Serie: {streak.current} · Rekord: {streak.record}</div>
-              <button className="primary add" onClick={() => void add(activity)}>+1 erledigt</button>
-              <button className="text" disabled={!entries.some((entry) => entry.activityId === activity.id)} onClick={() => void undo(activity)}>Letzte Eingabe rückgängig</button>
+            <article className={`activity-card ${celebrating === activity.id ? 'celebrating' : ''}`} key={activity.id} style={{ '--activity': color } as React.CSSProperties}>
+              <div className="activity-card-top">
+                <div className="activity-symbol"><Icon size={27} strokeWidth={2.2} /></div>
+                {activity.emoji && <span className="activity-emoji" aria-hidden="true">{activity.emoji}</span>}
+              </div>
+              <ProgressRing count={count} target={target} color={color} />
+              <h3>{activity.name}</h3>
+              <p className="progress-caption">{count >= target ? 'Wochenziel erreicht' : `${Math.max(target - count, 0)} bis zum Ziel`}</p>
+              <div className="streak-row">
+                <span><Flame size={17} fill="currentColor" /> {streak.current} Serie</span>
+                <span><Trophy size={16} /> {streak.record} Rekord</span>
+              </div>
+              <button className="add-button" onClick={() => void add(activity)}><Plus size={20} /> +1 erledigt</button>
+              <button className="undo-button" disabled={!entries.some((entry) => entry.activityId === activity.id)} onClick={() => void undo(activity)}><Undo2 size={15} /> Rückgängig</button>
             </article>
           );
         })}
@@ -137,11 +243,12 @@ function Activities({ activities, changes, reload }: { activities: Activity[]; c
   const [name, setName] = useState('');
   const [target, setTarget] = useState(1);
   const [emoji, setEmoji] = useState('');
+  const [color, setColor] = useState(ACTIVITY_COLORS[0]);
   async function create(event: React.FormEvent) {
     event.preventDefault();
     if (!name.trim()) return;
-    await db.activities.add({ id: id(), name: name.trim(), weeklyTarget: target, emoji: emoji || undefined, createdAt: new Date().toISOString() });
-    setName(''); setTarget(1); setEmoji('');
+    await db.activities.add({ id: id(), name: name.trim(), weeklyTarget: target, emoji: emoji || undefined, color, createdAt: new Date().toISOString() });
+    setName(''); setTarget(1); setEmoji(''); setColor(ACTIVITY_COLORS[(activities.length + 1) % ACTIVITY_COLORS.length]);
     await reload();
   }
   async function update(activity: Activity, patch: Partial<Activity>) {
@@ -165,31 +272,47 @@ function Activities({ activities, changes, reload }: { activities: Activity[]; c
   }
   return (
     <>
-      <h2>Aktivitäten</h2>
-      <form className="panel" onSubmit={create}>
-        <h3>Neue Aktivität</h3>
+      <div className="page-heading"><span className="section-kicker"><ListChecks size={15} /> Verwaltung</span><h2>Aktivitäten</h2></div>
+      <form className="surface-card create-card" onSubmit={create}>
+        <div className="card-heading"><div className="heading-icon"><Plus size={21} /></div><h3>Neue Aktivität</h3></div>
         <div className="form-grid">
           <label>Name<input value={name} onChange={(event) => setName(event.target.value)} required /></label>
           <label>Ziel pro Woche<input type="number" min={1} value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label>
           <label>Emoji<input value={emoji} onChange={(event) => setEmoji(event.target.value)} placeholder="optional" /></label>
         </div>
-        <button className="primary" type="submit">Anlegen</button>
+        <fieldset className="color-picker">
+          <legend>Aktivitätsfarbe</legend>
+          {ACTIVITY_COLORS.map((option) => (
+            <button key={option} type="button" className={color === option ? 'selected' : ''} style={{ background: option }} onClick={() => setColor(option)} aria-label={`Farbe ${option}`} aria-pressed={color === option}>
+              {color === option && <Check size={16} />}
+            </button>
+          ))}
+        </fieldset>
+        <button className="primary wide" type="submit">Anlegen</button>
       </form>
-      {activities.map((activity) => (
-        <article className="panel activity-edit" key={activity.id}>
-          <input className="title-input" value={activity.name} onChange={(event) => void update(activity, { name: event.target.value })} />
-          {activity.archivedAt && <span className="badge">Archiviert</span>}
-          <label>Wochenziel ab nächster Woche
-            <input type="number" min={1} defaultValue={effectiveTarget(activity, changes, nextWeek())} onBlur={(event) => void changeTarget(activity, Number(event.target.value))} />
-          </label>
-          <div className="actions">
-            {activity.archivedAt
-              ? <button onClick={() => void update(activity, { archivedAt: undefined })}>Wiederherstellen</button>
-              : <button onClick={() => void update(activity, { archivedAt: new Date().toISOString() })}>Archivieren</button>}
-            <button className="danger" onClick={() => void remove(activity)}>Löschen</button>
-          </div>
-        </article>
-      ))}
+      <div className="management-list">
+        {activities.map((activity) => {
+          const Icon = activityIcon(activity.name);
+          return (
+            <article className="surface-card activity-edit" key={activity.id}>
+              <div className="edit-summary">
+                <div className="edit-icon" style={{ background: `${activity.color || ACTIVITY_COLORS[0]}22`, color: activity.color || ACTIVITY_COLORS[0] }}><Icon size={22} /></div>
+                <input className="title-input" value={activity.name} onChange={(event) => void update(activity, { name: event.target.value })} aria-label="Aktivitätsname" />
+                {activity.archivedAt && <span className="badge">Archiviert</span>}
+              </div>
+              <label>Wochenziel ab nächster Woche
+                <input type="number" min={1} defaultValue={effectiveTarget(activity, changes, nextWeek())} onBlur={(event) => void changeTarget(activity, Number(event.target.value))} />
+              </label>
+              <div className="actions">
+                {activity.archivedAt
+                  ? <button onClick={() => void update(activity, { archivedAt: undefined })}><Archive size={16} /> Wiederherstellen</button>
+                  : <button onClick={() => void update(activity, { archivedAt: new Date().toISOString() })}><Archive size={16} /> Archivieren</button>}
+                <button className="danger" onClick={() => void remove(activity)}><Trash2 size={16} /> Löschen</button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
     </>
   );
 }
@@ -206,24 +329,29 @@ function History({ activities, entries, changes }: { activities: Activity[]; ent
   const key = selected;
   return (
     <>
-      <h2>Wochenhistorie</h2>
-      <label>Woche
+      <div className="page-heading"><span className="section-kicker"><HistoryIcon size={15} /> Rückblick</span><h2>Wochenhistorie</h2></div>
+      <label className="picker-label">Woche
         <select value={key} onChange={(event) => setSelected(event.target.value)}>
           {weekOptions().map((week) => <option key={week} value={week}>{weekLabel(parseLocalDate(week))}</option>)}
         </select>
       </label>
-      {activities.map((activity) => {
-        const count = activityWeekCount(activity.id, entries, key);
-        const target = effectiveTarget(activity, changes, key);
-        const streak = calculateStreak(activity, entries, changes);
-        return (
-          <article className="panel" key={activity.id}>
-            <h3>{activity.emoji || '✓'} {activity.name} {activity.archivedAt ? '· archiviert' : ''}</h3>
-            <p>Soll: {target} · Ist: {count} · {count >= target ? 'Erreicht' : 'Nicht erreicht'}</p>
-            <p>Aktuelle Serie: {streak.current} · Rekord: {streak.record}</p>
-          </article>
-        );
-      })}
+      <div className="summary-list">
+        {activities.map((activity) => {
+          const count = activityWeekCount(activity.id, entries, key);
+          const target = effectiveTarget(activity, changes, key);
+          const streak = calculateStreak(activity, entries, changes);
+          const Icon = activityIcon(activity.name);
+          const reached = count >= target;
+          return (
+            <article className="surface-card summary-row" key={activity.id}>
+              <div className="edit-icon" style={{ background: `${activity.color || '#579BE8'}22`, color: activity.color || '#579BE8' }}><Icon size={22} /></div>
+              <div className="summary-name"><h3>{activity.name}</h3><span>{activity.archivedAt ? 'Archiviert' : reached ? 'Erreicht' : 'Nicht erreicht'}</span></div>
+              <div className="summary-count"><strong>{count}</strong><span>/ {target}</span></div>
+              <div className="summary-streak"><Flame size={15} fill="currentColor" /> {streak.current}</div>
+            </article>
+          );
+        })}
+      </div>
     </>
   );
 }
@@ -248,15 +376,18 @@ function Report({ settings, activities, entries, changes }: { settings: Settings
   };
   return (
     <>
-      <h2>Wochenbericht</h2>
-      <label>Kalenderwoche
+      <div className="page-heading"><span className="section-kicker"><Mail size={15} /> Teilen</span><h2>Wochenbericht</h2></div>
+      <label className="picker-label">Kalenderwoche
         <select value={selected} onChange={(event) => setSelected(event.target.value)}>
           {options.map((week) => <option key={week} value={week}>{weekLabel(parseLocalDate(week))}</option>)}
         </select>
       </label>
-      <pre className="report">{text}</pre>
-      <button className="primary" onClick={mail} disabled={!settings.emailAddress}>Wochenbericht per E-Mail</button>
-      {!settings.emailAddress && <p>E-Mail-Adresse unter „Daten“ hinterlegen.</p>}
+      <section className="surface-card report-card">
+        <div className="report-accent"><Mail size={24} /></div>
+        <pre className="report">{text}</pre>
+        <button className="primary wide" onClick={mail} disabled={!settings.emailAddress}><Mail size={18} /> Wochenbericht per E-Mail</button>
+        {!settings.emailAddress && <p className="hint">E-Mail-Adresse unter „Daten“ hinterlegen.</p>}
+      </section>
     </>
   );
 }
@@ -302,22 +433,23 @@ function DataSettings({ settings, reload }: { settings: Settings; reload: () => 
   }
   return (
     <>
-      <h2>Einstellungen und Daten</h2>
-      <form className="panel" onSubmit={save}>
+      <div className="page-heading"><span className="section-kicker"><Database size={15} /> Sicherung</span><h2>Einstellungen und Daten</h2></div>
+      <form className="surface-card settings-card" onSubmit={save}>
+        <div className="card-heading"><div className="heading-icon"><Sparkles size={21} /></div><h3>Persönliche Angaben</h3></div>
         <label>Profilname (Pflichtfeld)<input value={profileName} onChange={(event) => setProfileName(event.target.value)} required /></label>
         <label>Zentrale E-Mail-Adresse<input type="email" value={emailAddress} onChange={(event) => setEmailAddress(event.target.value)} /></label>
-        <button className="primary" type="submit">Speichern</button>
+        <button className="primary wide" type="submit">Speichern</button>
       </form>
-      <section className="panel">
-        <h3>Sicherung</h3>
-        <button className="primary" onClick={() => void exportData()}>Alle Daten als JSON exportieren</button>
-        <label className="file-button">JSON-Datei importieren
+      <section className="surface-card backup-card">
+        <div className="card-heading"><div className="heading-icon"><Database size={21} /></div><h3>Sicherung</h3></div>
+        <button className="primary wide" onClick={() => void exportData()}><Download size={18} /> Alle Daten als JSON exportieren</button>
+        <label className="file-button"><Upload size={18} /> JSON-Datei importieren
           <input type="file" accept="application/json,.json" onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importData(file);
           }} />
         </label>
-        <p>Ein Versand per E-Mail ist kein verifiziertes Backup. Daten liegen nur lokal in diesem Browser/Gerät.</p>
+        <p className="hint">Ein Versand per E-Mail ist kein verifiziertes Backup. Daten liegen nur lokal in diesem Browser/Gerät.</p>
       </section>
     </>
   );
