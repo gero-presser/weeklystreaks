@@ -84,6 +84,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .activity-card.celebrating { animation: card-celebrate .75s ease; }
 .activity-card-top { height: 38px; display: flex; justify-content: space-between; align-items: start; text-align: left; }
 .activity-symbol { width: 44px; height: 44px; border-radius: 15px; display: grid; place-items: center; background: rgba(255,255,255,.22); backdrop-filter: blur(8px); }
+.activity-symbol { border: 0; color: white; cursor: pointer; }
 .activity-emoji { font-size: 28px; filter: drop-shadow(0 3px 6px rgba(0,0,0,.12)); }
 .activity-card h3 { margin: 12px 0 2px; font-size: 24px; line-height: 1.05; letter-spacing: -.025em; }
 .progress-caption { min-height: 20px; margin: 4px 0 13px; font-size: 14px; font-weight: 650; color: rgba(255,255,255,.82); }
@@ -93,7 +94,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .progress-ring circle { fill: transparent; stroke-width: 9; }
 .progress-ring .ring-track { fill: rgba(255,255,255,.18); stroke: rgba(255,255,255,.48); }
 .progress-ring .ring-value { fill: none; stroke-linecap: round; transition: stroke-dashoffset .75s cubic-bezier(.2,.8,.2,1); }
-.hold-fill { fill: rgba(91,91,214,.34); pointer-events: none; }
+.hold-fill { fill: rgba(255,255,255,.58); pointer-events: none; }
 .progress-ring .ring-label { z-index: 4; }
 .ring-label { position: absolute; inset: 0; display: grid; place-content: center; grid-auto-flow: row; color: #25262b; line-height: .9; }
 .ring-label strong { font-size: 30px; letter-spacing: -.04em; }

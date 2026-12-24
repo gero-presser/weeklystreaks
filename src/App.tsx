@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Activity as ActivityIcon,
   Archive,
@@ -65,9 +65,8 @@ function ProgressRing({
   target,
   color,
   size = 112,
-  onIncrement,
-  onOpen
-}: { count: number; target: number; color: string; size?: number; onIncrement?: () => void; onOpen?: () => void }) {
+  onIncrement
+}: { count: number; target: number; color: string; size?: number; onIncrement?: () => void }) {
   const radius = 46;
   const circumference = 2 * Math.PI * radius;
   const progress = target > 0 ? Math.min(Math.max(count / target, 0), 1) : 0;
@@ -75,17 +74,16 @@ function ProgressRing({
   const frame = useRef<number | null>(null);
   const startedAt = useRef(0);
   const completed = useRef(false);
-  const holdClipId = `hold-${Math.random().toString(36).slice(2)}`;
+  const holdClipId = useId().replace(/:/g, '');
+  const holdId = `hold-${holdClipId}`;
 
-  function stopHold(openOnShort: boolean) {
+  function stopHold() {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
     const duration = startedAt.current ? performance.now() - startedAt.current : 0;
-    if (!completed.current && duration >= 3000) {
+    if (!completed.current && duration >= 2000) {
       completed.current = true;
       onIncrement?.();
-    } else if (!completed.current && openOnShort && duration < 3000) {
-      onOpen?.();
     }
     startedAt.current = 0;
     completed.current = false;
@@ -98,7 +96,7 @@ function ProgressRing({
     completed.current = false;
     const tick = (now: number) => {
       const elapsed = now - startedAt.current;
-      const next = Math.min(elapsed / 3000, 1);
+      const next = Math.min(elapsed / 2000, 1);
       setHoldProgress(next);
       if (next >= 1) {
         if (!completed.current) {
@@ -118,39 +116,39 @@ function ProgressRing({
     <div className="progress-ring" style={{ width: size, height: size, '--hold': `${holdProgress * 100}%` } as React.CSSProperties}>
       <svg viewBox="0 0 112 112" aria-hidden="true">
         <defs>
-          <clipPath id={holdClipId}>
-            <circle cx="56" cy="56" r="46" />
+          <clipPath id={holdId}>
+            <circle cx="56" cy="56" r="46" clipRule="evenodd" />
           </clipPath>
         </defs>
         <circle className="ring-track" cx="56" cy="56" r={radius} />
-        <rect
-          className="hold-fill"
-          x="10"
-          y={112 - holdProgress * 112}
-          width="92"
-          height={holdProgress * 112}
-          clipPath={`url(#${holdClipId})`}
-        />
+        {holdProgress > 0 && (
+          <rect
+            className="hold-fill"
+            x="10"
+            y={102 - 92 * holdProgress}
+            width="92"
+            height={92 * holdProgress}
+            clipPath={`url(#${holdId})`}
+          />
+        )}
         <circle
           className="ring-value"
           cx="56"
           cy="56"
           r={radius}
-          style={{ stroke: color, strokeDasharray: circumference, strokeDashoffset: circumference * (1 - progress) }}
+          strokeLinecap={progress >= 1 ? 'butt' : 'round'}
+          style={{ stroke: color, strokeDasharray: `${circumference}`, strokeDashoffset: `${circumference * (1 - progress)}` }}
         />
       </svg>
       <button
         className="ring-label"
         type="button"
         onPointerDown={startHold}
-        onPointerUp={() => stopHold(true)}
-        onPointerCancel={() => stopHold(false)}
+        onPointerUp={stopHold}
+        onPointerCancel={stopHold}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.preventDefault(); }}
-        onKeyUp={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') onOpen?.();
-        }}
         onContextMenu={(event) => event.preventDefault()}
-        aria-label={`${count} von ${target}. Kurz tippen für Details, drei Sekunden halten zum Erfassen`}
+        aria-label={`${count} von ${target}. Zwei Sekunden halten zum Erfassen`}
       >
         {count >= target && <Check size={18} strokeWidth={3} />}
         <strong>{count}</strong>
@@ -213,8 +211,7 @@ export default function App() {
     <div className="app">
       <header className="app-header">
         <div>
-          <p className="eyebrow">Diese Woche</p>
-          <h1>Guten Tag, {settings.profileName}</h1>
+          <h1>Weekly Streaks {settings.profileName}</h1>
         </div>
         <button className="icon-button" type="button" onClick={() => setDarkMode((value) => !value)} aria-label={darkMode ? 'Helles Design aktivieren' : 'Dunkles Design aktivieren'}>
           {darkMode ? <Sun size={20} /> : <Moon size={20} />}
@@ -275,6 +272,8 @@ function Dashboard({ activities, entries, changes, reload, onOpenActivity }: {
   activities: Activity[]; entries: Entry[]; changes: GoalChange[]; reload: () => Promise<void>; onOpenActivity: (id: string) => void;
 }) {
   const week = weekKey();
+  const monday = startOfWeek();
+  const mondayLabel = `${String(monday.getDate()).padStart(2, '0')}.${String(monday.getMonth() + 1).padStart(2, '0')}.${monday.getFullYear()}`;
   const active = activities.filter((activity) => !activity.archivedAt);
   const [celebrating, setCelebrating] = useState<string | null>(null);
   async function add(activity: Activity) {
@@ -296,7 +295,7 @@ function Dashboard({ activities, entries, changes, reload, onOpenActivity }: {
       <section className="week-heading">
         <div>
           <span className="section-kicker"><CalendarDays size={15} /> {weekLabel(new Date())}</span>
-          <h2>Deine Woche</h2>
+          <h2>Woche vom {mondayLabel}</h2>
         </div>
         <div className="week-flame" aria-label="Aktive Serien">
           <Flame size={24} fill="currentColor" />
@@ -314,10 +313,12 @@ function Dashboard({ activities, entries, changes, reload, onOpenActivity }: {
           return (
             <article className={`activity-card ${celebrating === activity.id ? 'celebrating' : ''}`} key={activity.id} style={{ '--activity': color } as React.CSSProperties}>
               <div className="activity-card-top">
-                <div className="activity-symbol"><Icon size={27} strokeWidth={2.2} /></div>
+                <button className="activity-symbol" type="button" onClick={() => onOpenActivity(activity.id)} aria-label={`${activity.name} öffnen`}>
+                  <Icon size={27} strokeWidth={2.2} />
+                </button>
                 {activity.emoji && <span className="activity-emoji" aria-hidden="true">{activity.emoji}</span>}
               </div>
-              <ProgressRing count={count} target={target} color={color} onIncrement={() => void add(activity)} onOpen={() => onOpenActivity(activity.id)} />
+              <ProgressRing count={count} target={target} color={color} onIncrement={() => void add(activity)} />
               <h3>{activity.name}</h3>
               <div className="streak-row">
                 <span><Flame size={17} fill="currentColor" /> {streak.current} Serie</span>
