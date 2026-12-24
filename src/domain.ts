@@ -101,7 +101,8 @@ export function isWeekComplete(week: string, now = new Date()): boolean {
 }
 
 export function activityWeekCount(activityId: string, entries: Entry[], week: string): number {
-  return entriesForWeek(entries.filter((entry) => entry.activityId === activityId), week).length;
+  const inWeek = entriesForWeek(entries.filter((entry) => entry.activityId === activityId), week);
+  return new Set(inWeek.map((entry) => dateKey(new Date(entry.occurredAt)))).size;
 }
 
 export function calculateStreak(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity as ActivityIcon,
   Archive,
@@ -6,6 +6,7 @@ import {
   BookOpen,
   CalendarDays,
   Check,
+  ChevronLeft,
   Database,
   Download,
   Flame,
@@ -59,12 +60,61 @@ function activityIcon(name: string) {
   return Sparkles;
 }
 
-function ProgressRing({ count, target, color, size = 112, onIncrement }: { count: number; target: number; color: string; size?: number; onIncrement?: () => void }) {
+function ProgressRing({
+  count,
+  target,
+  color,
+  size = 112,
+  onIncrement,
+  onOpen
+}: { count: number; target: number; color: string; size?: number; onIncrement?: () => void; onOpen?: () => void }) {
   const radius = 46;
   const circumference = 2 * Math.PI * radius;
-  const progress = target > 0 ? Math.min(count / target, 1) : 0;
+  const progress = target > 0 ? Math.min(Math.max(count / target, 0), 1) : 0;
+  const [holdProgress, setHoldProgress] = useState(0);
+  const frame = useRef<number | null>(null);
+  const startedAt = useRef(0);
+  const completed = useRef(false);
+
+  function stopHold(openOnShort: boolean) {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    const duration = startedAt.current ? performance.now() - startedAt.current : 0;
+    if (!completed.current && duration >= 3000) {
+      completed.current = true;
+      onIncrement?.();
+    } else if (!completed.current && openOnShort && duration < 3000) {
+      onOpen?.();
+    }
+    startedAt.current = 0;
+    completed.current = false;
+    setHoldProgress(0);
+  }
+
+  function startHold(event: React.PointerEvent<HTMLButtonElement>) {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    startedAt.current = performance.now();
+    completed.current = false;
+    const tick = (now: number) => {
+      const elapsed = now - startedAt.current;
+      const next = Math.min(elapsed / 3000, 1);
+      setHoldProgress(next);
+      if (next >= 1) {
+        if (!completed.current) {
+          completed.current = true;
+          onIncrement?.();
+        }
+        frame.current = null;
+        window.setTimeout(() => setHoldProgress(0), 180);
+        return;
+      }
+      frame.current = requestAnimationFrame(tick);
+    };
+    frame.current = requestAnimationFrame(tick);
+  }
+
   return (
-    <div className="progress-ring" style={{ width: size, height: size }}>
+    <div className="progress-ring" style={{ width: size, height: size, '--hold': `${holdProgress * 100}%` } as React.CSSProperties}>
       <svg viewBox="0 0 112 112" aria-hidden="true">
         <circle className="ring-track" cx="56" cy="56" r={radius} />
         <circle
@@ -75,7 +125,21 @@ function ProgressRing({ count, target, color, size = 112, onIncrement }: { count
           style={{ stroke: color, strokeDasharray: circumference, strokeDashoffset: circumference * (1 - progress) }}
         />
       </svg>
-      <button className="ring-label" type="button" onClick={onIncrement} aria-label={`${count} von ${target}. Erledigung hinzufügen`}>
+      <div className="hold-fill" aria-hidden="true" />
+      <button
+        className="ring-label"
+        type="button"
+        onPointerDown={startHold}
+        onPointerUp={() => stopHold(true)}
+        onPointerCancel={() => stopHold(false)}
+        onClick={(event) => { if (event.detail === 0) onOpen?.(); }}
+        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.preventDefault(); }}
+        onKeyUp={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') onOpen?.();
+        }}
+        onContextMenu={(event) => event.preventDefault()}
+        aria-label={`${count} von ${target}. Kurz tippen für Details, drei Sekunden halten zum Erfassen`}
+      >
         {count >= target && <Check size={18} strokeWidth={3} />}
         <strong>{count}</strong>
         <span>/ {target}</span>
@@ -98,6 +162,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('start');
   const [loading, setLoading] = useState(true);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('weeklystreaks-theme') === 'dark');
+  const [detailActivityId, setDetailActivityId] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = darkMode ? 'dark' : 'light';
@@ -127,6 +192,11 @@ export default function App() {
     }} />;
   }
 
+  if (detailActivityId) {
+    const activity = activities.find((item) => item.id === detailActivityId);
+    if (activity) return <ActivityDetail activity={activity} entries={entries} changes={goalChanges} reload={reload} onBack={() => setDetailActivityId(null)} />;
+  }
+
   return (
     <div className="app">
       <header className="app-header">
@@ -139,7 +209,7 @@ export default function App() {
         </button>
       </header>
       <main className="app-main">
-        {tab === 'start' && <Dashboard activities={activities} entries={entries} changes={goalChanges} reload={reload} />}
+        {tab === 'start' && <Dashboard activities={activities} entries={entries} changes={goalChanges} reload={reload} onOpenActivity={setDetailActivityId} />}
         {tab === 'activities' && <Activities activities={activities} changes={goalChanges} reload={reload} />}
         {tab === 'history' && <History activities={activities} entries={entries} changes={goalChanges} />}
         {tab === 'report' && <Report settings={settings} activities={activities} entries={entries} changes={goalChanges} />}
@@ -189,13 +259,16 @@ function ProfileSetup({ onSaved }: { onSaved: (name: string) => Promise<void> })
   );
 }
 
-function Dashboard({ activities, entries, changes, reload }: {
-  activities: Activity[]; entries: Entry[]; changes: GoalChange[]; reload: () => Promise<void>;
+function Dashboard({ activities, entries, changes, reload, onOpenActivity }: {
+  activities: Activity[]; entries: Entry[]; changes: GoalChange[]; reload: () => Promise<void>; onOpenActivity: (id: string) => void;
 }) {
   const week = weekKey();
   const active = activities.filter((activity) => !activity.archivedAt);
   const [celebrating, setCelebrating] = useState<string | null>(null);
   async function add(activity: Activity) {
+    const today = dateKey(new Date());
+    const alreadyDone = entries.some((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === today);
+    if (alreadyDone) return;
     await db.entries.add({ id: id(), activityId: activity.id, occurredAt: new Date().toISOString(), createdAt: new Date().toISOString() });
     await reload();
     setCelebrating(activity.id);
@@ -232,7 +305,7 @@ function Dashboard({ activities, entries, changes, reload }: {
                 <div className="activity-symbol"><Icon size={27} strokeWidth={2.2} /></div>
                 {activity.emoji && <span className="activity-emoji" aria-hidden="true">{activity.emoji}</span>}
               </div>
-              <ProgressRing count={count} target={target} color={color} onIncrement={() => void add(activity)} />
+              <ProgressRing count={count} target={target} color={color} onIncrement={() => void add(activity)} onOpen={() => onOpenActivity(activity.id)} />
               <h3>{activity.name}</h3>
               <div className="streak-row">
                 <span><Flame size={17} fill="currentColor" /> {streak.current} Serie</span>
@@ -244,6 +317,66 @@ function Dashboard({ activities, entries, changes, reload }: {
         })}
       </div>
     </>
+  );
+}
+
+function ActivityDetail({ activity, entries, reload, onBack, changes }: {
+  activity: Activity; entries: Entry[]; reload: () => Promise<void>; onBack: () => void; changes: GoalChange[];
+}) {
+  const weekStart = startOfWeek();
+  const days = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
+  const labels = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+  async function toggleDay(day: Date) {
+    const key = dateKey(day);
+    const matching = entries.filter((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === key);
+    if (matching.length) {
+      await db.entries.bulkDelete(matching.map((entry) => entry.id));
+    } else {
+      const at = new Date(day);
+      at.setHours(12, 0, 0, 0);
+      await db.entries.add({
+        id: id(),
+        activityId: activity.id,
+        occurredAt: at.toISOString(),
+        createdAt: new Date().toISOString()
+      });
+    }
+    await reload();
+  }
+
+  return (
+    <div className="detail-page">
+      <header className="detail-header">
+        <button type="button" onClick={onBack} aria-label="Zurück zur Woche"><ChevronLeft size={24} /></button>
+        <div><span>{weekLabel(new Date())}</span><h1>{activity.name}</h1></div>
+      </header>
+      <main>
+        <section className="detail-summary">
+          <div className="detail-icon">{activity.emoji || <Sparkles size={27} />}</div>
+          <p>Aktuelle Woche</p>
+          <strong>{activityWeekCount(activity.id, entries, weekKey())} / {effectiveTarget(activity, changes, weekKey())}</strong>
+        </section>
+        <section className="day-list" aria-label="Erledigungen nach Wochentag">
+          {days.map((day, index) => {
+            const key = dateKey(day);
+            const matching = entries.filter((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === key);
+            const entry = matching[0];
+            const time = entry
+              ? new Date(entry.occurredAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+              : null;
+            return (
+              <button type="button" key={key} className={matching.length ? 'done' : ''} onClick={() => void toggleDay(day)} aria-pressed={matching.length > 0}>
+                <span className="day-circle">{matching.length ? <Check size={21} strokeWidth={3} /> : labels[index]}</span>
+                <span className="day-name">{labels[index]}</span>
+                <span className="day-time">{time ? `Erledigt um ${time}` : 'Nicht erledigt'}</span>
+                <span className="toggle-copy">{matching.length ? 'Tippen zum Entfernen' : 'Tippen zum Erfassen'}</span>
+              </button>
+            );
+          })}
+        </section>
+      </main>
+    </div>
   );
 }
 
