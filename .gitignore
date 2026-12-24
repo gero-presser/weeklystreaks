@@ -1,0 +1,17 @@
+node_modules/
+dist/
+
+# Lokale/temporäre Entwicklungsdaten
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+
+# Betriebssystem-/Editor-Dateien
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
