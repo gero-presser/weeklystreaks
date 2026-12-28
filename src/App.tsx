@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Activity as ActivityIcon,
   Archive,
+  BarChart3,
   Bike,
   BookOpen,
   CalendarDays,
@@ -12,8 +13,8 @@ import {
   Flame,
   Footprints,
   HeartPulse,
-  History as HistoryIcon,
   Home,
+  GripVertical,
   ListChecks,
   Mail,
   Moon,
@@ -26,6 +27,8 @@ import {
   Upload
 } from 'lucide-react';
 import { db, getSettings, saveSettings } from './db';
+import { currentWeekStats, sevenWeekStats } from './stats';
+import { COMPLETION_HOLD_MS, isGoalReached, ringDash } from './ring';
 import {
   activityWeekCount,
   addDays,
@@ -45,7 +48,7 @@ import {
   type Settings
 } from './domain';
 
-type Tab = 'start' | 'activities' | 'history' | 'report' | 'data';
+type Tab = 'start' | 'activities' | 'stats' | 'report' | 'data';
 
 const ACTIVITY_COLORS = ['#EF6A67', '#F2B84B', '#34B5A8', '#579BE8', '#8A72D7', '#66A95C', '#DB6A9A'];
 const EMOJI_PICKER = Array.from({ length: 256 }, (_, index) => String.fromCodePoint(0x1f300 + index));
@@ -65,11 +68,12 @@ function ProgressRing({
   target,
   color,
   size = 112,
-  onIncrement
-}: { count: number; target: number; color: string; size?: number; onIncrement?: () => void }) {
+  onIncrement,
+  doneToday = false
+}: { count: number; target: number; color: string; size?: number; onIncrement?: () => void; doneToday?: boolean }) {
   const radius = 46;
-  const circumference = 2 * Math.PI * radius;
-  const progress = target > 0 ? Math.min(Math.max(count / target, 0), 1) : 0;
+  const opticalCount = Math.min(Math.max(count, 0), Math.max(target, 0));
+  const ring = ringDash(opticalCount, target);
   const [holdProgress, setHoldProgress] = useState(0);
   const frame = useRef<number | null>(null);
   const startedAt = useRef(0);
@@ -81,7 +85,7 @@ function ProgressRing({
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
     const duration = startedAt.current ? performance.now() - startedAt.current : 0;
-    if (!completed.current && duration >= 2000) {
+    if (!completed.current && duration >= COMPLETION_HOLD_MS) {
       completed.current = true;
       onIncrement?.();
     }
@@ -96,7 +100,7 @@ function ProgressRing({
     completed.current = false;
     const tick = (now: number) => {
       const elapsed = now - startedAt.current;
-      const next = Math.min(elapsed / 2000, 1);
+      const next = Math.min(elapsed / COMPLETION_HOLD_MS, 1);
       setHoldProgress(next);
       if (next >= 1) {
         if (!completed.current) {
@@ -113,32 +117,50 @@ function ProgressRing({
   }
 
   return (
-    <div className="progress-ring" style={{ width: size, height: size, '--hold': `${holdProgress * 100}%` } as React.CSSProperties}>
+    <div
+      className={`progress-ring ${doneToday ? 'today-completed' : ''} ${holdProgress > 0 ? 'holding' : ''}`}
+      style={{ width: size, height: size, '--hold': `${holdProgress * 100}%` } as React.CSSProperties}
+    >
       <svg viewBox="0 0 112 112" aria-hidden="true">
         <defs>
           <clipPath id={holdId}>
             <circle cx="56" cy="56" r="46" clipRule="evenodd" />
           </clipPath>
         </defs>
-        <circle className="ring-track" cx="56" cy="56" r={radius} />
+        <circle className="ring-track" cx="56" cy="56" r={radius} pathLength="100" />
         {holdProgress > 0 && (
-          <rect
-            className="hold-fill"
-            x="10"
-            y={102 - 92 * holdProgress}
-            width="92"
-            height={92 * holdProgress}
-            clipPath={`url(#${holdId})`}
-          />
+          <>
+            <rect
+              className="hold-fill"
+              x="10"
+              y={102 - 92 * holdProgress}
+              width="92"
+              height={92 * holdProgress}
+              clipPath={`url(#${holdId})`}
+            />
+            <circle
+              className="hold-progress"
+              cx="56"
+              cy="56"
+              r={radius}
+              pathLength="100"
+              style={{ strokeDasharray: `${holdProgress * 100} 100`, strokeDashoffset: 0 }}
+            />
+          </>
         )}
-        <circle
-          className="ring-value"
-          cx="56"
-          cy="56"
-          r={radius}
-          strokeLinecap={progress >= 1 ? 'butt' : 'round'}
-          style={{ stroke: color, strokeDasharray: `${circumference}`, strokeDashoffset: `${circumference * (1 - progress)}` }}
-        />
+        {ring.complete ? (
+          <circle className="ring-value ring-value-complete" cx="56" cy="56" r={radius} style={{ stroke: color }} />
+        ) : ring.progress > 0 ? (
+          <circle
+            className="ring-value"
+            cx="56"
+            cy="56"
+            r={radius}
+            pathLength="100"
+            strokeLinecap="round"
+            style={{ stroke: color, strokeDasharray: ring.dashArray, strokeDashoffset: ring.dashOffset }}
+          />
+        ) : null}
       </svg>
       <button
         className="ring-label"
@@ -148,9 +170,8 @@ function ProgressRing({
         onPointerCancel={stopHold}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.preventDefault(); }}
         onContextMenu={(event) => event.preventDefault()}
-        aria-label={`${count} von ${target}. Zwei Sekunden halten zum Erfassen`}
+        aria-label={`${count} von ${target}. Dreiviertelsekunde halten zum Erfassen`}
       >
-        {count >= target && <Check size={18} strokeWidth={3} />}
         <strong>{count}</strong>
         <span>/ {target}</span>
       </button>
@@ -220,7 +241,7 @@ export default function App() {
       <main className="app-main">
         {tab === 'start' && <Dashboard activities={activities} entries={entries} changes={goalChanges} reload={reload} onOpenActivity={setDetailActivityId} />}
         {tab === 'activities' && <Activities activities={activities} changes={goalChanges} reload={reload} />}
-        {tab === 'history' && <History activities={activities} entries={entries} changes={goalChanges} />}
+        {tab === 'stats' && <Stats activities={activities} entries={entries} changes={goalChanges} />}
         {tab === 'report' && <Report settings={settings} activities={activities} entries={entries} changes={goalChanges} />}
         {tab === 'data' && <DataSettings settings={settings} reload={reload} />}
       </main>
@@ -228,7 +249,7 @@ export default function App() {
         {([
           ['start', 'Woche', Home],
           ['activities', 'Aktivitäten', ListChecks],
-          ['history', 'Historie', HistoryIcon],
+          ['stats', 'Stats', BarChart3],
           ['report', 'Bericht', Mail],
           ['data', 'Daten', Database]
         ] as const).map(([value, label, Icon]) => (
@@ -274,16 +295,56 @@ function Dashboard({ activities, entries, changes, reload, onOpenActivity }: {
   const week = weekKey();
   const monday = startOfWeek();
   const mondayLabel = `${String(monday.getDate()).padStart(2, '0')}.${String(monday.getMonth() + 1).padStart(2, '0')}.${monday.getFullYear()}`;
-  const active = activities.filter((activity) => !activity.archivedAt);
+  const activeBase = activities.filter((activity) => !activity.archivedAt);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [activityOrder, setActivityOrder] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('weeklystreaks-order') || '[]') as string[]; } catch { return []; }
+  });
+  const active = [...activeBase].sort((a, b) => {
+    const ai = activityOrder.indexOf(a.id);
+    const bi = activityOrder.indexOf(b.id);
+    if (ai === -1 && bi === -1) return 0;
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
+  const overallCount = active.reduce((sum, item) => sum + activityWeekCount(item.id, entries, week), 0);
+  const overallTarget = active.reduce((sum, item) => sum + effectiveTarget(item, changes, week), 0);
+  const overallProgress = overallTarget > 0 ? Math.min(overallCount / overallTarget, 1) : 0;
+  const sunday = addDays(monday, 6);
+  const rangeEnd = `${String(sunday.getDate()).padStart(2, '0')}.${String(sunday.getMonth() + 1).padStart(2, '0')}.${sunday.getFullYear()}`;
+  const remainingDays = (7 - ((new Date().getDay() + 6) % 7)) % 7 || 7;
+  function persistOrder(next: string[]) {
+    setActivityOrder(next);
+    localStorage.setItem('weeklystreaks-order', JSON.stringify(next));
+  }
+  function dropActivity(activityId: string) {
+    if (!draggedId || draggedId === activityId) return;
+    const ids = active.map((activity) => activity.id);
+    ids.splice(ids.indexOf(draggedId), 1);
+    ids.splice(ids.indexOf(activityId), 0, draggedId);
+    persistOrder(ids);
+    setDraggedId(null);
+  }
   const [celebrating, setCelebrating] = useState<string | null>(null);
+  const [completionFeedback, setCompletionFeedback] = useState<string | null>(null);
   async function add(activity: Activity) {
     const today = dateKey(new Date());
     const alreadyDone = entries.some((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === today);
     if (alreadyDone) return;
+    const week = weekKey();
+    const count = activityWeekCount(activity.id, entries, week);
+    const target = effectiveTarget(activity, changes, week);
+    const firstReached = count < target && count + 1 >= target;
     await db.entries.add({ id: id(), activityId: activity.id, occurredAt: new Date().toISOString(), createdAt: new Date().toISOString() });
     await reload();
-    setCelebrating(activity.id);
-    window.setTimeout(() => setCelebrating((value) => value === activity.id ? null : value), 900);
+    if ('vibrate' in navigator) navigator.vibrate([18, 35, 18]);
+    setCompletionFeedback(activity.id);
+    window.setTimeout(() => setCompletionFeedback((value) => value === activity.id ? null : value), 850);
+    if (firstReached) {
+      setCelebrating(activity.id);
+      window.setTimeout(() => setCelebrating((value) => value === activity.id ? null : value), 1100);
+    }
   }
   async function undo(activity: Activity) {
     const candidates = entries.filter((entry) => entry.activityId === activity.id).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
@@ -296,10 +357,11 @@ function Dashboard({ activities, entries, changes, reload, onOpenActivity }: {
         <div>
           <span className="section-kicker"><CalendarDays size={15} /> {weekLabel(new Date())}</span>
           <h2>Woche vom {mondayLabel}</h2>
+          <p className="week-range">{mondayLabel}–{rangeEnd} · {remainingDays} Tage bis Sonntag</p>
         </div>
-        <div className="week-flame" aria-label="Aktive Serien">
-          <Flame size={24} fill="currentColor" />
-          <strong>{active.reduce((best, activity) => Math.max(best, calculateStreak(activity, entries, changes).current), 0)}</strong>
+        <div className="week-overview" aria-label={`Gesamtfortschritt ${overallCount} von ${overallTarget}`}>
+          <div className="week-overview-ring" style={{ '--overall': `${overallProgress * 360}deg` } as React.CSSProperties}><strong>{overallCount}/{overallTarget}</strong></div>
+          <span>Gesamt</span>
         </div>
       </section>
       {active.length === 0 && <Empty text="Lege unter „Aktivitäten“ deine erste Aktivität an." />}
@@ -310,16 +372,52 @@ function Dashboard({ activities, entries, changes, reload, onOpenActivity }: {
           const streak = calculateStreak(activity, entries, changes);
           const color = activity.color || ACTIVITY_COLORS[active.indexOf(activity) % ACTIVITY_COLORS.length];
           const Icon = activityIcon(activity.name);
+          const reached = isGoalReached(count, target);
+          const doneToday = entries.some((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === dateKey(new Date()));
+          const weekStart = startOfWeek();
+          const dayMarkers = Array.from({ length: 7 }, (_, dayIndex) =>
+            entries.some((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === dateKey(addDays(weekStart, dayIndex)))
+          );
           return (
-            <article className={`activity-card ${celebrating === activity.id ? 'celebrating' : ''}`} key={activity.id} style={{ '--activity': color } as React.CSSProperties}>
+            <article
+              draggable
+              onDragStart={(event) => {
+                setDraggedId(activity.id);
+                event.dataTransfer.effectAllowed = 'move';
+              }}
+              onDragEnd={() => setDraggedId(null)}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={() => dropActivity(activity.id)}
+              onClick={(event) => {
+                const element = event.target as HTMLElement;
+                if (!element.closest('button, [role="button"], .ring-label')) onOpenActivity(activity.id);
+              }}
+              className={`activity-card ${reached ? 'goal-reached' : ''} ${celebrating === activity.id ? 'goal-celebration' : ''} ${completionFeedback === activity.id ? 'completion-feedback' : ''}`}
+              key={activity.id}
+              style={{ '--activity': color } as React.CSSProperties}
+            >
               <div className="activity-card-top">
-                <button className="activity-symbol" type="button" onClick={() => onOpenActivity(activity.id)} aria-label={`${activity.name} öffnen`}>
-                  <Icon size={27} strokeWidth={2.2} />
-                </button>
-                {activity.emoji && <span className="activity-emoji" aria-hidden="true">{activity.emoji}</span>}
+                <div className="activity-card-icon" aria-hidden="true">
+                  {activity.emoji
+                    ? <span className="activity-emoji">{activity.emoji}</span>
+                    : <Icon size={22} strokeWidth={2.2} />}
+                </div>
+                {reached && <div className="success-symbol" aria-label="Wochenziel erreicht"><Check size={13} strokeWidth={3} /></div>}
               </div>
-              <ProgressRing count={count} target={target} color={color} onIncrement={() => void add(activity)} />
+              <button
+                type="button"
+                className="card-order-controls"
+                aria-label={`${activity.name} verschieben`}
+                title="Ziehen zum Verschieben"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <GripVertical size={22} />
+              </button>
+              <ProgressRing count={count} target={target} color={color} onIncrement={() => void add(activity)} doneToday={doneToday} />
               <h3>{activity.name}</h3>
+              <div className="day-markers" aria-label="Erledigungen diese Woche">
+                {dayMarkers.map((done, index) => <span key={index} className={done ? 'done' : ''}>{['M','D','M','D','F','S','S'][index]}</span>)}
+              </div>
               <div className="streak-row">
                 <span><Flame size={17} fill="currentColor" /> {streak.current} Serie</span>
                 <span><Trophy size={16} /> {streak.record} Rekord</span>
@@ -367,26 +465,27 @@ function ActivityDetail({ activity, entries, reload, onBack, changes }: {
       <main>
         <section className="detail-summary">
           <div className="detail-icon">{activity.emoji || <Sparkles size={27} />}</div>
-          <p>Aktuelle Woche</p>
-          <strong>{activityWeekCount(activity.id, entries, weekKey())} / {effectiveTarget(activity, changes, weekKey())}</strong>
+          <div><p>Aktuelle Woche</p><strong>{activityWeekCount(activity.id, entries, weekKey())} / {effectiveTarget(activity, changes, weekKey())}</strong></div>
+          <div className="detail-progress" style={{ '--detail-progress': `${Math.min(activityWeekCount(activity.id, entries, weekKey()) / effectiveTarget(activity, changes, weekKey()), 1) * 360}deg` } as React.CSSProperties} />
         </section>
-        <section className="day-list" aria-label="Erledigungen nach Wochentag">
-          {days.map((day, index) => {
-            const key = dateKey(day);
-            const matching = entries.filter((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === key);
-            const entry = matching[0];
-            const time = entry
-              ? new Date(entry.occurredAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
-              : null;
-            return (
-              <button type="button" key={key} className={matching.length ? 'done' : ''} onClick={() => void toggleDay(day)} aria-pressed={matching.length > 0}>
-                <span className="day-circle">{matching.length ? <Check size={21} strokeWidth={3} /> : labels[index]}</span>
-                <span className="day-name">{labels[index]}</span>
-                <span className="day-time">{time ? `Erledigt um ${time}` : 'Nicht erledigt'}</span>
-                <span className="toggle-copy">{matching.length ? 'Tippen zum Entfernen' : 'Tippen zum Erfassen'}</span>
-              </button>
-            );
-          })}
+        <section className="detail-section">
+          <div className="detail-section-heading"><h2>Diese Woche</h2><span>Tippen zum Korrigieren</span></div>
+          <div className="day-list" aria-label="Erledigungen nach Wochentag">
+            {days.map((day, index) => {
+              const key = dateKey(day);
+              const matching = entries.filter((entry) => entry.activityId === activity.id && dateKey(new Date(entry.occurredAt)) === key);
+              const entry = matching[0];
+              const time = entry ? new Date(entry.occurredAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : null;
+              return (
+                <button type="button" key={key} className={matching.length ? 'done' : ''} onClick={() => void toggleDay(day)} aria-pressed={matching.length > 0}>
+                  <span className="day-circle">{matching.length ? <Check size={21} strokeWidth={3} /> : labels[index]}</span>
+                  <span className="day-name">{labels[index]}</span>
+                  <span className="day-time">{time ? `Erledigt um ${time}` : 'Nicht erledigt'}</span>
+                  <span className="toggle-copy">{matching.length ? 'Entfernen' : 'Erfassen'}</span>
+                </button>
+              );
+            })}
+          </div>
         </section>
       </main>
     </div>
@@ -495,43 +594,103 @@ function weekOptions(): string[] {
   return options;
 }
 
-function History({ activities, entries, changes }: { activities: Activity[]; entries: Entry[]; changes: GoalChange[] }) {
-  const [selected, setSelected] = useState(weekOptions()[0]);
-  const key = selected;
-  return (
-    <>
-      <div className="page-heading"><span className="section-kicker"><HistoryIcon size={15} /> Rückblick</span><h2>Wochenhistorie</h2></div>
-      <label className="picker-label">Woche
-        <select value={key} onChange={(event) => setSelected(event.target.value)}>
-          {weekOptions().map((week) => <option key={week} value={week}>{weekLabel(parseLocalDate(week))}</option>)}
-        </select>
-      </label>
-      <div className="summary-list">
-        {activities.map((activity) => {
-          const count = activityWeekCount(activity.id, entries, key);
-          const target = effectiveTarget(activity, changes, key);
-          const streak = calculateStreak(activity, entries, changes);
-          const Icon = activityIcon(activity.name);
-          const reached = count >= target;
-          return (
-            <article className="surface-card summary-row" key={activity.id}>
-              <div className="edit-icon" style={{ background: `${activity.color || '#579BE8'}22`, color: activity.color || '#579BE8' }}><Icon size={22} /></div>
-              <div className="summary-name"><h3>{activity.name}</h3><span>{activity.archivedAt ? 'Archiviert' : reached ? 'Erreicht' : 'Nicht erreicht'}</span></div>
-              <div className="summary-count"><strong>{count}</strong><span>/ {target}</span></div>
-              <div className="summary-streak"><Flame size={15} fill="currentColor" /> {streak.current}</div>
-            </article>
-          );
-        })}
+function reportWeekOptions(): string[] {
+  return [dateKey(startOfWeek()), ...weekOptions()];
+}
+
+function Stats({ activities, entries, changes }: { activities: Activity[]; entries: Entry[]; changes: GoalChange[] }) {
+  const visibleActivities = activities.filter((activity) => !activity.archivedAt);
+  const dayStats = currentWeekStats(visibleActivities, entries);
+  const weekStats = sevenWeekStats(visibleActivities, entries);
+  const dayMaximum = Math.max(visibleActivities.length, 1);
+  const weekMaximum = Math.max(...weekStats.map((week) => week.total), 1);
+
+  function ChartLegend() {
+    return (
+      <div className="chart-legend">
+        {visibleActivities.map((activity, index) => (
+          <span key={activity.id}><i style={{ background: activity.color || ACTIVITY_COLORS[index % ACTIVITY_COLORS.length] }} />{activity.name}</span>
+        ))}
       </div>
-    </>
+    );
+  }
+
+  return (
+    <div className="stats-page">
+      <div className="page-heading"><span className="section-kicker"><BarChart3 size={15} /> Auswertung</span><h2>Stats</h2></div>
+
+      <section className="stats-card">
+        <div className="stats-card-heading">
+          <div><span>Aktuelle Woche</span><h3>7 Tage</h3></div>
+          <strong>{dayStats.reduce((sum, day) => sum + day.total, 0)} Erledigungen</strong>
+        </div>
+        <div className="day-chart" role="img" aria-label="Erledigte Aktivitäten pro Wochentag">
+          {dayStats.map((day) => (
+            <div className="day-chart-column" key={day.key}>
+              <span className="chart-value">{day.total}</span>
+              <div className="stacked-bar" style={{ height: `${day.total ? Math.max((day.total / dayMaximum) * 100, 12) : 4}%` }}>
+                {visibleActivities.map((activity, index) => day.values[activity.id] > 0
+                  ? <i key={activity.id} style={{ background: activity.color || ACTIVITY_COLORS[index % ACTIVITY_COLORS.length], flex: day.values[activity.id] }} />
+                  : null)}
+              </div>
+              <span className="chart-label">{day.label}</span>
+            </div>
+          ))}
+        </div>
+        <ChartLegend />
+        <p className="chart-explanation"><strong>So lesen:</strong> Jeder farbige Abschnitt steht für eine heute bzw. an diesem Tag erledigte Aktivität. Die Zahl über dem Balken zeigt die Summe aller Tageserledigungen.</p>
+      </section>
+
+      <section className="stats-card">
+        <div className="stats-card-heading">
+          <div><span>Entwicklung</span><h3>Letzte 7 Wochen</h3></div>
+          <strong>{weekStats.reduce((sum, week) => sum + week.total, 0)} gesamt</strong>
+        </div>
+        <div className="week-chart" role="img" aria-label="Erledigungen der letzten sieben Wochen">
+          {weekStats.map((week) => (
+            <div className="week-chart-column" key={week.key}>
+              <span className="chart-value">{week.total}</span>
+              <div className="stacked-bar" style={{ height: `${week.total ? Math.max((week.total / weekMaximum) * 100, 8) : 4}%` }}>
+                {visibleActivities.map((activity, index) => week.values[activity.id] > 0
+                  ? <i key={activity.id} style={{ background: activity.color || ACTIVITY_COLORS[index % ACTIVITY_COLORS.length], flex: week.values[activity.id] }} />
+                  : null)}
+              </div>
+              <span className="chart-label">{week.label}</span>
+            </div>
+          ))}
+        </div>
+        <ChartLegend />
+        <p className="chart-explanation"><strong>So lesen:</strong> Jeder Balken summiert alle 7 Tage einer Woche und alle gewählten Aktivitätsabschnitte. Höher bedeutet mehr Erledigungen in dieser Woche.</p>
+      </section>
+      <section className="stats-card streak-matrix-card">
+        <div className="stats-card-heading">
+          <div><span>Erfolgsverlauf</span><h3>Erreichte Wochen</h3></div>
+        </div>
+        <div className="streak-matrix">
+          {visibleActivities.map((activity) => (
+            <div className="streak-matrix-row" key={activity.id}>
+              <strong>{activity.name}</strong>
+              <div>
+                {weekStats.map((week) => {
+                  const target = effectiveTarget(activity, changes, week.key);
+                  const reached = (week.values[activity.id] || 0) >= target;
+                  return <span key={week.key} className={reached ? 'reached' : ''} title={`${week.label}: ${reached ? 'Ziel erreicht' : 'Ziel nicht erreicht'}`}>{reached ? <Check size={12} /> : ''}</span>;
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+        <p className="chart-explanation"><strong>So lesen:</strong> Jede Markierung steht für eine der letzten sieben Wochen. Gefüllt bedeutet, dass das Wochenziel dieser Aktivität erreicht wurde.</p>
+      </section>
+    </div>
   );
 }
 
 function Report({ settings, activities, entries, changes }: { settings: Settings; activities: Activity[]; entries: Entry[]; changes: GoalChange[] }) {
-  const [selected, setSelected] = useState(weekOptions()[0]);
-  const options = weekOptions();
+  const [selected, setSelected] = useState(dateKey(startOfWeek()));
+  const options = reportWeekOptions();
   const text = useMemo(() => {
-    const lines = [`Wochenbericht ${weekLabel(parseLocalDate(selected))}`, `Profil: ${settings.profileName}`, ''];
+    const lines = [`Bericht ${weekLabel(parseLocalDate(selected))}`, `Profil: ${settings.profileName}`, ''];
     activities.forEach((activity) => {
       const count = activityWeekCount(activity.id, entries, selected);
       const target = effectiveTarget(activity, changes, selected);
@@ -547,16 +706,15 @@ function Report({ settings, activities, entries, changes }: { settings: Settings
   };
   return (
     <>
-      <div className="page-heading"><span className="section-kicker"><Mail size={15} /> Teilen</span><h2>Wochenbericht</h2></div>
+      <div className="page-heading"><span className="section-kicker"><Mail size={15} /> Teilen</span><h2>Bericht</h2></div>
       <label className="picker-label">Kalenderwoche
         <select value={selected} onChange={(event) => setSelected(event.target.value)}>
           {options.map((week) => <option key={week} value={week}>{weekLabel(parseLocalDate(week))}</option>)}
         </select>
       </label>
       <section className="surface-card report-card">
-        <div className="report-accent"><Mail size={24} /></div>
         <pre className="report">{text}</pre>
-        <button className="primary wide" onClick={mail} disabled={!settings.emailAddress}><Mail size={18} /> Wochenbericht per E-Mail</button>
+        <button className="primary report-mail-button" onClick={mail} disabled={!settings.emailAddress} aria-label="Bericht per E-Mail senden" title="Bericht per E-Mail senden"><Mail size={21} /></button>
         {!settings.emailAddress && <p className="hint">E-Mail-Adresse unter „Daten“ hinterlegen.</p>}
       </section>
     </>
@@ -566,6 +724,7 @@ function Report({ settings, activities, entries, changes }: { settings: Settings
 function DataSettings({ settings, reload }: { settings: Settings; reload: () => Promise<void> }) {
   const [profileName, setProfileName] = useState(settings.profileName);
   const [emailAddress, setEmailAddress] = useState(settings.emailAddress);
+  const [lastExport, setLastExport] = useState(() => localStorage.getItem('weeklystreaks-last-export'));
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (!profileName.trim()) return;
@@ -583,6 +742,9 @@ function DataSettings({ settings, reload }: { settings: Settings; reload: () => 
     const link = document.createElement('a');
     link.href = url; link.download = `weeklystreaks-${dateKey(new Date())}.json`; link.click();
     URL.revokeObjectURL(url);
+    const stamp = new Date().toISOString();
+    localStorage.setItem('weeklystreaks-last-export', stamp);
+    setLastExport(stamp);
   }
   async function importData(file: File) {
     try {
@@ -613,14 +775,18 @@ function DataSettings({ settings, reload }: { settings: Settings; reload: () => 
       </form>
       <section className="surface-card backup-card">
         <div className="card-heading"><div className="heading-icon"><Database size={21} /></div><h3>Sicherung</h3></div>
-        <button className="primary wide" onClick={() => void exportData()}><Download size={18} /> Alle Daten als JSON exportieren</button>
+        <div className="backup-status">
+          <strong>Lokal gespeichert</strong>
+          <span>{lastExport ? `Letzter Export: ${new Date(lastExport).toLocaleString('de-DE')}` : 'Noch kein JSON-Export erstellt'}</span>
+        </div>
+        <button className="primary wide" onClick={() => void exportData()}><Download size={18} /> Daten exportieren</button>
         <label className="file-button"><Upload size={18} /> JSON-Datei importieren
           <input type="file" accept="application/json,.json" onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importData(file);
           }} />
         </label>
-        <p className="hint">Ein Versand per E-Mail ist kein verifiziertes Backup. Daten liegen nur lokal in diesem Browser/Gerät.</p>
+        <p className="hint"><strong>Wichtig:</strong> Daten liegen nur lokal in diesem Browser/Gerät. Browserdatenlöschung oder Gerätewechsel können Datenverlust verursachen. Ein E-Mail-Versand ist kein verifiziertes Backup.</p>
       </section>
     </>
   );

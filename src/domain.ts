@@ -81,11 +81,11 @@ export function weekKey(date = new Date()): string {
 }
 
 export function entriesForWeek(entries: Entry[], week: string): Entry[] {
-  const start = parseLocalDate(week);
-  const end = addDays(start, 7);
+  const start = week;
+  const end = dateKey(addDays(parseLocalDate(week), 7));
   return entries.filter((entry) => {
-    const d = new Date(entry.occurredAt);
-    return d >= start && d < end;
+    const key = dateKey(new Date(entry.occurredAt));
+    return key >= start && key < end;
   });
 }
 

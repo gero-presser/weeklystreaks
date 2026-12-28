@@ -31,6 +31,14 @@ describe('weekly data', () => {
     expect(entriesForWeek(entries, week).map((entry) => entry.id)).toEqual(['1', '2']);
   });
 
+  it('assigns ISO timestamps to the local calendar day', async () => {
+    const entries: Entry[] = [
+      { id: '1', activityId: 'a', occurredAt: '2026-12-21T08:00:00.000Z', createdAt: '2026-12-21T08:00:00.000Z' }
+    ];
+    const { entriesForWeek: inWeek } = await import('./domain');
+    expect(inWeek(entries, '2026-12-21').map((entry) => entry.id)).toEqual(['1']);
+  });
+
   it('counts at most one completion per day', async () => {
     const entries: Entry[] = [
       { id: '1', activityId: 'a', occurredAt: '2026-12-21T08:00:00', createdAt: '2026-12-21T08:00:00' },
